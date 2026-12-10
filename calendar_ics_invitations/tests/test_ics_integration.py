@@ -22,7 +22,10 @@ class TestIcsIntegration(common.TransactionCase):
         cls.organizer_user = cls.env['res.users'].create({
             'name': 'Organizer', 'login': 'organizer',
             'email': 'organizer@example.com',
-            'partner_id': cls.organizer_partner.id})
+            'partner_id': cls.organizer_partner.id,
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
+        })
         cls.attendee_1 = cls.env['res.partner'].create({
             'name': 'Kalle', 'email': 'kalle@example.com'})
         cls.attendee_2 = cls.env['res.partner'].create({

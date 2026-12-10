@@ -41,7 +41,10 @@ class TestCalendarOkfOwners(common.TransactionCase):
             return cls.env['res.users'].create({
                 'name': name, 'login': login,
                 'email': '%s@example.com' % login,
-                'partner_id': partner.id})
+                'partner_id': partner.id,
+                'company_id': cls.env.company.id,
+                'company_ids': [(6, 0, [cls.env.company.id])],
+            })
 
         cls.user_a = _user('ZZ Cal A', 'zz_cal_a')
         cls.user_b = _user('ZZ Cal B', 'zz_cal_b')

@@ -25,6 +25,8 @@ class TestIcsPayload(common.TransactionCase):
             'login': 'anna.organizer',
             'email': 'Anna.Organizer@Example.com',
             'partner_id': cls.organizer.id,
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         cls.attendee_1 = cls.env['res.partner'].create({
             'name': 'Kalle Kula',

@@ -37,7 +37,10 @@ class TestCalendarOkfAccess(common.TransactionCase):
             return cls.env['res.users'].create({
                 'name': name, 'login': login,
                 'email': '%s@example.com' % login,
-                'partner_id': partner.id})
+                'partner_id': partner.id,
+                'company_id': cls.env.company.id,
+                'company_ids': [(6, 0, [cls.env.company.id])],
+            })
 
         cls.user_a = _user('ZZ Acc A', 'zz_acc_a')
         cls.user_b = _user('ZZ Acc B', 'zz_acc_b')
