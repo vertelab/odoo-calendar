@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- Monthly refresh of the Nager.Date holiday list. A cron.task
+             carries model_name/method_name as fields, so a missing method
+             fails once with a descriptive error instead of every interval. -->
+
+        <record id="cron_task_holiday_nager_sync" model="cron.task">
+            <field name="name">Calendar: sync public holidays (Nager)</field>
+            <field name="technical_name">holiday_nager_sync</field>
+            <field name="model_name">calendar.public.holiday</field>
+            <field name="method_name">_cron_sync_holidays</field>
+            <field name="cadence">month</field>
+            <field name="module">calendar_public_holiday_nager</field>
+        </record>
+    </data>
+</odoo>

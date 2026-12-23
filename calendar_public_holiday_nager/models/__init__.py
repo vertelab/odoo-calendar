@@ -19,4 +19,6 @@
 #
 ##############################################################################
 
+from . import calendar_event
 from . import calendar_public_holiday
+from . import calendar_public_holiday_line

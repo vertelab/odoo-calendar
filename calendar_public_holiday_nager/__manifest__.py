@@ -21,7 +21,7 @@
 
 {
     'name': 'Calendar: Public Holiday Nager Date',
-    'version': '18.0.1.0.0',
+    'version': '18.0.1.1.0',
     # Version ledger: 14.0 = Odoo version. 1 = Major. Non regressionable code. 2 = Minor. New features that are regressionable. 3 = Bug fixes
     'summary': 'Get Public Holidays from Nager.Date .',
     'category': 'Calendar',
@@ -45,8 +45,14 @@ Public Holiday Nager Date
     'license': 'AGPL-3',
     'contributor': '',
     'maintainer': 'Vertel Sverige AB',
-    'depends': ['calendar_public_holiday'],
-    'data': ['views/calendar_public_holiday_view.xml'],
+    'depends': ['calendar_public_holiday', 'cron_tick'],
+    'external_dependencies': {
+        'python': ['requests'],
+    },
+    'data': [
+        'views/calendar_public_holiday_view.xml',
+        'data/cron_tasks.xml',
+    ],
     'application': False,
     'installable': True,
 }
