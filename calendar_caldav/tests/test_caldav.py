@@ -1217,6 +1217,26 @@ class TestVtodo(common.TransactionCase):
                                  'project_id': False})
         self.assertTrue(task.caldav_uuid)
 
+    def test_a_task_without_a_deadline_survives_a_time_range(self):
+        """A task without deadline is kept, not crashed on.
+
+        Odoo returns False (not None) for an empty date field, so
+        ``record.date_deadline >= datetime`` raises TypeError and every
+        REPORT with a time-range answered 500 for the whole tasks
+        collection (drift 2026-11-10, /caldav/tasks/). 15 361 of 15 433
+        tasks in production have no deadline.
+        """
+        from ..controllers.main import CalDAVController
+
+        task = self.Task.create({'name': 'No deadline',
+                                 'project_id': False})
+        records = self.Task.search([('id', '=', task.id)])
+        kept = CalDAVController()._filter_time_range(
+            records,
+            {'start': '20261101T000000Z', 'end': '20261201T000000Z'},
+            dav_type='tasks')
+        self.assertIn(task, kept)
+
     def test_an_addressbook_answers_with_card_address_data(self):
         """RFC 6352 §10.4: a card body is card:address-data, not calendar-data.
 

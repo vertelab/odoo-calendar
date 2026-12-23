@@ -1371,8 +1371,17 @@ class CalDAVController(http.Controller):
                 # A task is a single point in time (its deadline), not a
                 # span. Without a deadline it cannot be placed in any
                 # window, so it is kept rather than silently dropped.
+                #
+                # Odoo returns False (not None) for an empty date field --
+                # `record.date_deadline` on a task without a deadline is
+                # `False`, and `False >= datetime` raises TypeError:
+                #   '>=' not supported between instances of 'bool' and
+                #   'datetime.datetime'
+                # That turned every task REPORT into HTTP 500 (drift
+                # 2026-11-10, /caldav/tasks/). Truthiness is the right
+                # test here: a date is either a datetime or falsy.
                 deadline = record.date_deadline
-                if deadline is None:
+                if not deadline:
                     return True
                 if end and deadline >= end:
                     return False
