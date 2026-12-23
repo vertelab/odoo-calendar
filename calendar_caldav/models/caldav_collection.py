@@ -27,6 +27,7 @@ Two rules that the Radicale track got wrong and that are load-bearing here:
    are unrestricted for ``base.group_user``. A CalDAV endpoint that just
    searched the domain would hand out other people's private events.
 """
+import datetime
 import json
 import logging
 import re
@@ -739,25 +740,38 @@ class CaldavCollection(models.Model):
 
         if event.name:
             vevent.add('summary').value = event.name
-        # Odoo stores naive UTC datetimes. Written as-is they become
-        # "floating time" in iCalendar, which clients interpret in the local
-        # zone — an event at 05:00 UTC then shows at 05:00 local. Attach UTC
-        # so the serialiser writes the trailing Z.
-        if event.start:
-            vevent.add('dtstart').value = event.start.replace(tzinfo=tz.UTC)
-        if event.stop:
-            vevent.add('dtend').value = event.stop.replace(tzinfo=tz.UTC)
-        # DTEND and DURATION are mutually exclusive in RFC 5545; vobject
-        # refuses to serialise a VEVENT that carries both. DTEND wins when
-        # we have it, DURATION is the fallback.
-        if not event.stop and event.duration:
-            vevent.add('duration').value = _duration_to_ical(event.duration)
+        if event.allday and event.start:
+            # RFC 5545 §3.6.1: an all-day event is DTSTART;VALUE=DATE and
+            # DTEND is the *exclusive* end date, i.e. the day after. A
+            # datetime.date value makes vobject write VALUE=DATE (no time,
+            # no timezone). The date is read straight off event.start: Odoo
+            # stores all-day events at midnight, and converting to local
+            # time first could shift the date.
+            start_date = event.start.date()
+            stop_date = event.stop.date() if event.stop else start_date
+            if stop_date <= start_date:
+                stop_date = start_date + datetime.timedelta(days=1)
+            vevent.add('dtstart').value = start_date
+            vevent.add('dtend').value = stop_date
+        else:
+            # Odoo stores naive UTC datetimes. Written as-is they become
+            # "floating time" in iCalendar, which clients interpret in the
+            # local zone — an event at 05:00 UTC then shows at 05:00 local.
+            # Attach UTC so the serialiser writes the trailing Z.
+            if event.start:
+                vevent.add('dtstart').value = event.start.replace(tzinfo=tz.UTC)
+            if event.stop:
+                vevent.add('dtend').value = event.stop.replace(tzinfo=tz.UTC)
+            # DTEND and DURATION are mutually exclusive in RFC 5545; vobject
+            # refuses to serialise a VEVENT that carries both. DTEND wins
+            # when we have it, DURATION is the fallback.
+            if not event.stop and event.duration:
+                vevent.add('duration').value = _duration_to_ical(
+                    event.duration)
         if event.location:
             vevent.add('location').value = event.location
         if event.description:
             vevent.add('description').value = event.description
-        if event.allday:
-            vevent.add('x-odoo-allday').value = 'TRUE'
         if event.privacy and event.privacy != 'public':
             vevent.add('class').value = (
                 'PRIVATE' if event.privacy == 'private' else 'CONFIDENTIAL'
@@ -1032,10 +1046,27 @@ class CaldavCollection(models.Model):
                 values[self.field_uuid.name] = uid
         if hasattr(event, 'summary'):
             values['name'] = event.summary.value
-        if hasattr(event, 'dtstart'):
-            values['start'] = _ical_to_datetime(event.dtstart.value)
-        if hasattr(event, 'dtend'):
-            values['stop'] = _ical_to_datetime(event.dtend.value)
+        # A VALUE=DATE DTSTART is an all-day event: vobject hands back a
+        # datetime.date (not a datetime). It has no clock time, so store it
+        # as midnight naive UTC with allday set, and DTEND — or one day
+        # later when DTEND is absent — as the exclusive end.
+        if hasattr(event, 'dtstart') and _is_ical_date(event.dtstart.value):
+            values['allday'] = True
+            values['start'] = datetime.datetime.combine(
+                event.dtstart.value, datetime.time.min)
+            if hasattr(event, 'dtend'):
+                stop_date = event.dtend.value
+                if isinstance(stop_date, datetime.datetime):
+                    stop_date = stop_date.date()
+                values['stop'] = datetime.datetime.combine(
+                    stop_date, datetime.time.min)
+            else:
+                values['stop'] = values['start'] + datetime.timedelta(days=1)
+        else:
+            if hasattr(event, 'dtstart'):
+                values['start'] = _ical_to_datetime(event.dtstart.value)
+            if hasattr(event, 'dtend'):
+                values['stop'] = _ical_to_datetime(event.dtend.value)
         if hasattr(event, 'duration') and 'duration' in self._model()._fields:
             values['duration'] = _ical_duration_to_hours(event.duration.value)
         if hasattr(event, 'location'):
@@ -1204,9 +1235,18 @@ def _duration_to_ical(hours):
         sign, total_minutes // 60, total_minutes % 60)
 
 
+def _is_ical_date(value):
+    """True for a pure iCalendar DATE (VALUE=DATE), not a datetime.
+
+    ``datetime.datetime`` is a subclass of ``datetime.date``, so the second
+    check is what separates an all-day VALUE=DATE from a timed value.
+    """
+    return (isinstance(value, datetime.date)
+            and not isinstance(value, datetime.datetime))
+
+
 def _ical_to_datetime(value):
     """Normalise an iCalendar date/datetime to an Odoo naive UTC datetime."""
-    import datetime
     import pytz
 
     if isinstance(value, datetime.datetime):
