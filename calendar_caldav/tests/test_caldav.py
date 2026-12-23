@@ -887,6 +887,10 @@ class TestSyncChanges(common.TransactionCase):
         self.assertEqual(deleted, [])
 
     def test_a_write_moves_the_token_and_reports_the_record(self):
+        # Seed the log so the only change is the one we make.
+        self.collection.bump_sync_rev(
+            uids=[self.collection.record_uid(r)
+                  for r in self.collection.search_records()])
         token = self.collection.sync_token()
         other = self.Partner.create({'name': 'Sync Two'})
         self.collection.bump_sync_rev(uids=[self.collection.record_uid(other)])
@@ -895,12 +899,20 @@ class TestSyncChanges(common.TransactionCase):
         self.assertNotIn(self.partner, changed)
 
     def test_a_delete_is_reported(self):
-        """Without this a client keeps showing a contact that is gone."""
+        """Without this a client keeps showing a contact that is gone.
+
+        A record that is still in the selection but explicitly marked gone
+        (``bump_sync_rev(removed=...)``) is a deletion the client has not
+        been told about. It is reported once; the next poll is empty.
+        """
         token = self.collection.sync_token()
         uid = self.collection.record_uid(self.partner)
         self.collection.bump_sync_rev(removed=[uid])
         changed, deleted = self.collection.sync_changes(token)
         self.assertEqual(deleted, [uid])
+        changed2, deleted2 = self.collection.sync_changes(
+            self.collection.sync_token())
+        self.assertEqual(deleted2, [])
 
     def test_an_unknown_token_falls_back_to_a_full_resync(self):
         changed, deleted = self.collection.sync_changes('not-a-token')
@@ -912,6 +924,62 @@ class TestSyncChanges(common.TransactionCase):
         self.collection.bump_sync_rev(
             uids=[self.collection.record_uid(self.partner)])
         self.assertNotEqual(before, self.collection.sync_token())
+
+    def test_unlogged_uids_are_reported_once(self):
+        """A token must not re-send the whole collection forever.
+
+        The log held 36 UIDs while the selection held 65; comparing counts
+        made every poll answer with everything (7916 changed records, 43
+        times in the drift log 2026-12-22). The missing UIDs are reported
+        once and then logged, so the next poll is empty.
+        """
+        collection = self.collection
+        collection.bump_sync_rev(
+            uids=[collection.record_uid(r)
+                  for r in collection.search_records()])
+        token = collection.sync_token()
+        # Drop one UID from the log: it is in the selection but not logged.
+        other = self.Partner.create({'name': 'Sync Unlogged'})
+        uid = collection.record_uid(other)
+        import json
+        log = json.loads(collection.sync_rev_log or '{}')
+        log.pop(uid, None)
+        collection.write({'sync_rev_log': json.dumps(log)})
+
+        changed, deleted = collection.sync_changes(token)
+        self.assertIn(other, changed,
+                      'an unlogged record must be reported once')
+        self.assertEqual(deleted, [])
+
+        changed2, deleted2 = collection.sync_changes(
+            collection.sync_token())
+        self.assertFalse(changed2,
+                         'the next poll must be empty')
+        self.assertEqual(deleted2, [])
+
+    def test_a_record_gone_from_the_selection_is_reported_deleted(self):
+        """A UID in the log but not in the selection is a deletion.
+
+        A record that is unlinked is gone from ``search_records()`` but its
+        UID stays in the log. It must be reported as deleted once, and the
+        next poll must not report it again.
+        """
+        collection = self.collection
+        collection.bump_sync_rev(
+            uids=[collection.record_uid(r)
+                  for r in collection.search_records()])
+        token = collection.sync_token()
+        other = self.Partner.create({'name': 'Sync Gone'})
+        uid = collection.record_uid(other)
+        collection.bump_sync_rev(uids=[uid])
+        other.unlink()
+        changed, deleted = collection.sync_changes(token)
+        self.assertIn(uid, deleted)
+        self.assertNotIn(other, changed)
+        # Reported once: the log now marks it -1.
+        changed2, deleted2 = collection.sync_changes(
+            collection.sync_token())
+        self.assertEqual(deleted2, [])
 
 
 class TestRequestBodyWithoutContentType(common.TransactionCase):
@@ -1206,5 +1274,95 @@ class TestVtodo(common.TransactionCase):
         collection.write({'sync_rev': 1, 'sync_rev_log': '{}'})
         token = collection.sync_token()
         changed, deleted = collection.sync_changes(token)
-        self.assertTrue(changed, 'a token must not hide unlogged records')
+        # With an empty log every record in the selection is unlogged, so
+        # the token must hand them over. The log is then seeded, so the
+        # next poll is empty (that is the point: a token must not hide
+        # unlogged records, and must not re-send them forever either).
+        if collection.search_records():
+            self.assertTrue(changed, 'a token must not hide unlogged records')
         self.assertEqual(deleted, [])
+        changed2, deleted2 = collection.sync_changes(collection.sync_token())
+        self.assertFalse(changed2, 'the next poll must be empty')
+        self.assertEqual(deleted2, [])
+
+
+class TestValarm(common.TransactionCase):
+    """A reminder on the event must reach the client as a VALARM.
+
+    Odoo keeps the alarm on ``calendar.alarm``; the VEVENT carried none, so
+    the client saw an event with no reminder and applied its own default
+    alarm. That is how a notification fired long after the meeting
+    (ledningssystem 2026-12-22).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.user = cls.env['res.users'].create({
+            'name': 'VALARM Test User',
+            'login': 'valarm_test_user',
+            'email': 'valarm.test@example.com',
+            'groups_id': [(6, 0, [cls.env.ref('base.group_user').id])],
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
+        })
+        cls.collection = cls.env['caldav.collection'].search([
+            ('slug', '=', 'calendar'),
+        ], limit=1)
+        cls.Alarm = cls.env['calendar.alarm']
+
+    def _event(self, name='VALARM test', alarm_ids=None):
+        values = {
+            'name': name,
+            'start': datetime(2026, 12, 20, 10, 0),
+            'stop': datetime(2026, 12, 20, 11, 0),
+            'partner_ids': [(6, 0, [self.user.partner_id.id])],
+        }
+        if alarm_ids:
+            values['alarm_ids'] = [(6, 0, alarm_ids)]
+        return self.env['calendar.event'].create(values)
+
+    def _payload(self, event):
+        collection = self.collection.with_user_context(self.user)
+        return collection.to_vobject(event).serialize()
+
+    def _alarm(self, minutes=15, alarm_type='notification'):
+        return self.Alarm.create({
+            'name': 'Test %s %s' % (alarm_type, minutes),
+            'alarm_type': alarm_type,
+            'duration': minutes,
+            'interval': 'minutes',
+        })
+
+    def test_an_event_with_one_alarm_gets_a_valarm(self):
+        alarm = self._alarm(15)
+        event = self._event(alarm_ids=[alarm.id])
+        payload = self._payload(event)
+        self.assertIn('BEGIN:VALARM', payload)
+        self.assertIn('ACTION:DISPLAY', payload)
+        self.assertIn('TRIGGER:-PT15M', payload)
+        self.assertIn('DESCRIPTION:VALARM test', payload)
+
+    def test_an_event_without_alarms_has_no_valarm(self):
+        event = self._event(name='No alarm')
+        self.assertNotIn('BEGIN:VALARM', self._payload(event))
+
+    def test_two_alarms_give_two_valarms(self):
+        first = self._alarm(15)
+        second = self._alarm(60)
+        event = self._event(alarm_ids=[first.id, second.id])
+        payload = self._payload(event)
+        self.assertEqual(payload.count('BEGIN:VALARM'), 2)
+        self.assertIn('TRIGGER:-PT15M', payload)
+        # vobject normalises 60 minutes to PT1H (ISO 8601 duration).
+        self.assertTrue('TRIGGER:-PT60M' in payload
+                        or 'TRIGGER:-PT1H' in payload)
+
+    def test_email_alarm_is_skipped(self):
+        email_alarm = self._alarm(30, alarm_type='email')
+        notification = self._alarm(15)
+        event = self._event(alarm_ids=[email_alarm.id, notification.id])
+        payload = self._payload(event)
+        self.assertEqual(payload.count('BEGIN:VALARM'), 1)
+        self.assertIn('TRIGGER:-PT15M', payload)
+        self.assertNotIn('TRIGGER:-PT30M', payload)

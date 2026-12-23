@@ -31,6 +31,7 @@ import json
 import logging
 import re
 
+from datetime import timedelta
 from dateutil import tz
 
 from odoo import api, fields, models
@@ -555,35 +556,87 @@ class CaldavCollection(models.Model):
             log = json.loads(self.sync_rev_log or '{}')
         except (ValueError, TypeError):
             return records, []
+        # Records that exist in the selection but were never logged. The
+        # counter only advances on writes we saw, so anything that predates
+        # the log (an imported contact, an event created in the UI) is
+        # unknown to a client holding a token. Comparing *counts* was the
+        # bug: a log with 36 of 65 UIDs made every poll answer with the
+        # whole collection (7916 changed records, 43 times in the drift log
+        # 2026-12-22). Compare the UID sets instead, and log the missing
+        # ones once so the next poll is empty.
+        record_uids = {self.record_uid(r) for r in records}
+        missing = record_uids - set(log)
+
+        # A record that is gone from the selection but still in the log is
+        # a deletion. -1 means already reported; report it once and then
+        # drop it. A record that is still in the selection but was
+        # explicitly marked gone by bump_sync_rev(removed=...) is also a
+        # deletion, reported once (its -1 is then dropped from the log).
+        deleted = [uid for uid, rev in log.items()
+                   if rev != -1 and uid not in record_uids]
+        deleted += [uid for uid, rev in log.items()
+                    if rev == -1 and uid in record_uids]
+        if deleted:
+            self._mark_deleted(deleted)
+            for uid in deleted:
+                log.pop(str(uid), None)
+            self.write({'sync_rev_log': json.dumps(log)})
+
         if old_rev >= (self.sync_rev or 0):
-            # The token matches our counter, but that counter only advances
-            # on writes we saw. Records that existed before the log did —
-            # every contact imported into Odoo, for instance — were never
-            # logged, so a client holding this token has never been told
-            # about them. Answering "nothing changed" leaves its address
-            # book permanently empty while the server reports success.
-            # Compare against the real record count instead of trusting the
-            # counter alone.
-            if len(records) > len(log):
-                return records, []
-            # Everything the client holds is logged, but the log may still
-            # be stamped with revisions at or below the one the client
-            # already has. Nothing changed since, so an empty answer is
-            # correct here.
-            return [], []
+            # The token claims to know the collection. Anything the log has
+            # never seen is reported once and stamped with the current
+            # revision, so the next poll is empty. Nothing else changed —
+            # except deletions, which the client has not been told about.
+            if missing:
+                self._log_unseen_uids(missing)
+            changed = records.filtered(
+                lambda r: self.record_uid(r) in missing)
+            return changed, deleted
         if not log:
             # No history at all: we cannot say what changed, so say everything.
-            return records, []
-        changed_uids = set()
-        deleted = []
+            return records, deleted
+        changed_uids = set(missing)
         for uid, rev in log.items():
-            if rev == -1:
-                deleted.append(uid)
-            elif rev > old_rev:
+            if rev != -1 and rev > old_rev:
                 changed_uids.add(uid)
         changed = records.filtered(
             lambda r: self.record_uid(r) in changed_uids)
         return changed, deleted
+
+    def _log_unseen_uids(self, uids):
+        """Record UIDs the log has never seen, without moving the counter.
+
+        A UID that exists in the selection but not in ``sync_rev_log`` is
+        invisible to a client holding a token. Stamping it with the current
+        revision makes the next poll answer "nothing changed" instead of
+        re-sending the whole collection forever.
+        """
+        self.ensure_one()
+        import json
+        try:
+            log = json.loads(self.sync_rev_log or {})
+        except (ValueError, TypeError):
+            log = {}
+        stamp = self.sync_rev or 0
+        changed = False
+        for uid in uids:
+            if uid and str(uid) not in log:
+                log[str(uid)] = stamp
+                changed = True
+        if changed:
+            self.write({'sync_rev_log': json.dumps(log)})
+
+    def _mark_deleted(self, uids):
+        """Mark UIDs as gone (-1) so a deletion is reported exactly once."""
+        self.ensure_one()
+        import json
+        try:
+            log = json.loads(self.sync_rev_log or '{}')
+        except (ValueError, TypeError):
+            log = {}
+        for uid in uids:
+            log[str(uid)] = -1
+        self.write({'sync_rev_log': json.dumps(log)})
 
     # ── vobject conversion ───────────────────────────────────────────────
 
@@ -768,6 +821,23 @@ class CaldavCollection(models.Model):
             # is correct for every instance that was never moved.
             vevent.add('recurrence-id').value = event.start.replace(
                 tzinfo=tz.UTC)
+
+        # Reminders. Odoo keeps the alarm on calendar.alarm, not in the
+        # VEVENT; without VALARM the client sees an event with no reminder
+        # and applies its own default alarm instead — which is how a
+        # notification ends up firing long after the meeting (ledningssystem
+        # 2026-12-22). Only notification alarms can be shown by a client;
+        # email alarms have no client counterpart and are skipped.
+        for alarm in event.alarm_ids:
+            if alarm.alarm_type != 'notification':
+                continue
+            minutes = alarm.duration_minutes or 0
+            if not minutes:
+                continue
+            valarm = vevent.add('valarm')
+            valarm.add('action').value = 'DISPLAY'
+            valarm.add('trigger').value = timedelta(minutes=-minutes)
+            valarm.add('description').value = event.name or ''
 
         rev = self.record_rev(event)
         if rev:

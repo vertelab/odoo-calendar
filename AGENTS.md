@@ -81,6 +81,31 @@ When creating or updating module icons and banners:
 - **2026-06-04**: New event creation failed with "Datetime field expects a naive datetime". Fixed: convert timezone-aware datetimes to naive UTC via `astimezone(pytz.UTC).replace(tzinfo=None)`.
 - **2026-06-04**: Thunderbird PUT to `/caldav/<uuid>.ics` returned 404. Fixed: added `/caldav/<string:event_uuid>.ics` route alongside existing `/caldav/events/<string:event_uuid>.ics`.
 
+### Reminders (VALARM) and the client default alarm
+
+Odoo keeps a reminder on `calendar.alarm` (`alarm_ids` on the event). The
+CalDAV serialiser (`caldav_collection._to_icalendar`) writes one `VALARM`
+per `notification` alarm: `ACTION:DISPLAY`, `TRIGGER:-PT<minutes>M` and
+`DESCRIPTION` = the event name. `email` alarms are skipped — a client cannot
+show them.
+
+**The client's own default alarm must be turned off**, or it fires on top of
+Odoo's (or instead of it, when the event has no alarm): DAVx5 → account →
+**Default reminder** (empty), and Etar → Settings → General → **Default
+reminder time** → "No reminder". Without that, DAVx5's
+`DefaultReminderBuilder` adds a reminder to every event without a VALARM,
+which is how a notification ended up firing long after the meeting
+(ledningssystem 2026-12-22).
+
+### Sync token (RFC 6578)
+
+`sync_changes()` compares the UID *sets*, not the counts: a log that is
+missing UIDs from the selection (36 of 65 in production) used to make every
+poll answer with the whole collection — 7916 changed records, 43 times in
+the drift log. Unlogged UIDs are reported once and stamped with the current
+revision; a record gone from the selection is reported deleted once and then
+dropped from the log.
+
 ## Current State — Calendar AI (`calendar_ai`)
 
 OKF indexing of `calendar.event`. The bridge owns the event's **sources**;
