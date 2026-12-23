@@ -142,6 +142,9 @@ class TestPublicHolidaySync(common.TransactionCase):
         meeting_ids = {line.id: line.meeting_id.id for line in lines}
         events_before = self.Event.search_count([])
         # Stamp an old write_date: a write() in the sync would move it.
+        # Flush the ORM first: a pending write would otherwise be flushed
+        # AFTER this raw UPDATE and overwrite the stamp.
+        self.env.flush_all()
         self.env.cr.execute(
             "UPDATE calendar_public_holiday_line SET write_date = %s "
             "WHERE id IN %s",
