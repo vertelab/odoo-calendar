@@ -517,22 +517,37 @@ def _collection_props(collection, user=None):
         '<card:addressbook-home-set><d:href>%s</d:href></card:addressbook-home-set>'
         '<d:sync-token>%s</d:sync-token>'
         '<cs:getctag>%s</cs:getctag>'
-        '<d:current-user-privilege-set>'
-        '<d:privilege><d:read/></d:privilege>'
-        '<d:privilege><d:write/></d:privilege>'
-        '<d:privilege><d:write-properties/></d:privilege>'
-        '<d:privilege><d:write-content/></d:privilege>'
-        '<d:privilege><d:bind/></d:privilege>'
-        '<d:privilege><d:unbind/></d:privilege>'
-        '</d:current-user-privilege-set>'
+        '<d:current-user-privilege-set>%s</d:current-user-privilege-set>'
         '<d:supported-report-set>%s</d:supported-report-set>'
         '%s%s'
         % (resourcetype,
            xmlutil.escape(collection.display_name or collection.name),
            home, home, home, home,
            xmlutil.escape(sync_token), xmlutil.escape(sync_token),
-           report_set, component_set, extra)
+           _privilege_set(collection), report_set, component_set, extra)
     )
+
+
+#: Privileges a writable collection announces.
+WRITE_PRIVILEGES = (
+    '<d:privilege><d:read/></d:privilege>'
+    '<d:privilege><d:write/></d:privilege>'
+    '<d:privilege><d:write-properties/></d:privilege>'
+    '<d:privilege><d:write-content/></d:privilege>'
+    '<d:privilege><d:bind/></d:privilege>'
+    '<d:privilege><d:unbind/></d:privilege>'
+)
+
+#: A read-only collection announces reading only. DAVx5 makes the Android
+#: calendar read-only when no write privilege is listed.
+READ_PRIVILEGES = '<d:privilege><d:read/></d:privilege>'
+
+
+def _privilege_set(collection):
+    """The ``current-user-privilege-set`` content for ``collection``."""
+    if collection.readonly:
+        return READ_PRIVILEGES
+    return WRITE_PRIVILEGES
 
 
 #: Clark notation prefix -> the prefix we declare in every multistatus.
@@ -555,6 +570,20 @@ def _dav_error(condition, description, status=403):
         headers=[('Content-Type', XML_CONTENT_TYPE)],
         status=status,
     )
+
+
+def _readonly_refusal(collection, method):
+    """403 for a write against a read-only collection.
+
+    A DAV error rather than 500: the refusal is a policy decision, and a
+    client that sees 500 retries the write.
+    """
+    _logger.info('[DAV] %s refused: collection %s is read-only',
+                 method, collection.slug)
+    return _dav_error(
+        'cannot-modify-protected-property',
+        'Collection %s is read-only; %s is not allowed.'
+        % (collection.name, method))
 
 
 def _clark_to_xml(name):
@@ -1466,9 +1495,13 @@ class CalDAVController(http.Controller):
             return request.make_response(payload, headers=headers)
 
         if method == 'PUT':
+            if bound.readonly:
+                return _readonly_refusal(bound, 'PUT')
             return self._put_record(bound, uid)
 
         if method == 'DELETE':
+            if bound.readonly:
+                return _readonly_refusal(bound, 'DELETE')
             record = bound.get_record(uid)
             if not record:
                 return _not_found()
@@ -1480,6 +1513,8 @@ class CalDAVController(http.Controller):
             return request.make_response('', status=204)
 
         if method in ('MOVE', 'COPY'):
+            if bound.readonly:
+                return _readonly_refusal(bound, method)
             # A record belongs to one collection by construction: the
             # collection's domain decides which records it contains, so
             # there is no second collection to move it into. Say so with a
@@ -1688,6 +1723,11 @@ class CalDAVController(http.Controller):
 
     def _put_record(self, collection, uid):
         """Create or replace one record from an .ics/.vcf body."""
+        if collection.readonly:
+            # The controller route checks this too; repeated here so no
+            # future caller of _put_record can write to a read-only
+            # collection.
+            return _readonly_refusal(collection, 'PUT')
         body = _request_body()
         if not body:
             return _bad_request('Empty body')

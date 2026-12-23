@@ -4,7 +4,7 @@
     # #if VERSION >= "20.0"
     "version": "1.0.0",
     # #else
-    "version": "18.0.1.18.0",
+    "version": "18.0.1.19.0",
     # #endif
     "category": "Calendar",
     "author": "Vertel Sverige AB",
@@ -75,6 +75,21 @@ For HTTP:
 Replace example.com with your domain and odoo.example.com with the hostname
 serving the CalDAV endpoint. The service must be reverse-proxied to the
 Odoo server's /caldav/ URL.
+
+== Holidays collection ==
+
+The calendar home set lists a read-only collection named Holidays. Its domain
+selects calendar.event records on the field is_public_holiday, which is the
+contract with whichever module marks public holidays (for example
+calendar_public_holiday_nager): that module sets the boolean field on
+calendar.event, and this module needs no dependency on it. When the field is
+not installed the collection is simply empty instead of failing.
+
+== Read-only collections ==
+
+A caldav.collection with readonly set announces read access only in
+current-user-privilege-set, and PUT, DELETE, MOVE and COPY are refused with
+403.
 
 == Well-known URI ==
 

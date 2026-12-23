@@ -35,6 +35,24 @@
             <field name="domain">[]</field>
         </record>
 
+        <!-- The public-holiday calendar. The domain selects on the marker
+             field a holiday module sets on calendar.event
+             (HOLIDAY_MARKER_FIELD in models/caldav_collection.py, currently
+             is_public_holiday). calendar_caldav does not depend on such a
+             module: when the field is absent the collection is empty (see
+             caldav.collection.search_records), not an error. Read-only so a
+             client cannot edit or delete the holidays. -->
+        <record id="collection_holidays" model="caldav.collection">
+            <field name="name">Holidays</field>
+            <field name="sequence">25</field>
+            <field name="dav_type">calendar</field>
+            <field name="model_id" ref="calendar.model_calendar_event"/>
+            <field name="domain">[('is_public_holiday', '=', True)]</field>
+            <field name="readonly">True</field>
+            <field name="field_uuid" ref="calendar_caldav.field_calendar_event__uuid"/>
+            <field name="field_write_date" ref="calendar_caldav.field_calendar_event__dav_last_modified"/>
+        </record>
+
         <record id="collection_personal_contacts" model="caldav.collection">
             <field name="name">Personal Contacts</field>
             <field name="sequence">30</field>

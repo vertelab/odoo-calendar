@@ -49,6 +49,24 @@ DAV_TYPE_SELECTION = [
     ('tasks', 'Tasks'),
 ]
 
+#: The contract between this module and whichever module marks public
+#: holidays on ``calendar.event``: that module sets a boolean field with
+#: this name, and the Holidays collection selects events by it. Neither
+#: module depends on the other, so the field name is the whole contract
+#: and has exactly one source here.
+HOLIDAY_MARKER_FIELD = 'is_public_holiday'
+
+
+def holiday_domain():
+    """The domain that selects public-holiday events.
+
+    Built from ``HOLIDAY_MARKER_FIELD`` so the marker's field name is not
+    spelled out in code. The shipped Holidays collection carries the same
+    domain in ``data/caldav_collection_data.xml`` (data files cannot
+express a Python constant); a test pins the two together.
+    """
+    return [(HOLIDAY_MARKER_FIELD, '=', True)]
+
 
 class CaldavCollection(models.Model):
     _name = 'caldav.collection'
@@ -67,6 +85,14 @@ class CaldavCollection(models.Model):
     )
     sequence = fields.Integer(default=10)
     active = fields.Boolean(default=True)
+    readonly = fields.Boolean(
+        string='Read-only',
+        default=False,
+        help='Clients may read the collection but not create, change or '
+             'delete records in it. Announced through '
+             'current-user-privilege-set, and PUT/DELETE/MOVE/COPY are '
+             'refused with 403.',
+    )
     dav_type = fields.Selection(
         DAV_TYPE_SELECTION,
         string='Type',
@@ -315,10 +341,46 @@ class CaldavCollection(models.Model):
         would otherwise hide records the user legitimately syncs (e.g. an
         event owned by a colleague that the user is an attendee of).
         Privacy is enforced in the domain instead — see ``_privacy_domain``.
+
+        A domain may name a field that only exists when another module is
+        installed (the Holidays collection names the marker a holiday
+        module sets on ``calendar.event``). ``search()`` raises ValueError
+        for such a leaf, which made the whole collection answer 500. An
+        uninstalled field makes the collection empty instead — a client
+        gets an empty calendar, not a broken account.
         """
         self.ensure_one()
         domain = self._search_domain()
+        missing = self._missing_domain_fields(domain)
+        if missing:
+            _logger.info(
+                '[DAV] collection %s skipped: field(s) %s not installed',
+                self.slug, ', '.join(sorted(missing)))
+            return self._model().browse()
         return self._model().sudo().search(domain)
+
+    def _missing_domain_fields(self, domain):
+        """Field names ``domain`` references that the model does not have.
+
+        Only the first segment of a dotted path is looked up: a leaf like
+        ``('categ_ids.name', 'ilike', x)`` needs ``categ_ids`` on the model,
+        and Odoo resolves the rest through the relation.
+        """
+        self.ensure_one()
+        model_fields = self._model()._fields
+        missing = set()
+        for leaf in domain:
+            if not isinstance(leaf, (list, tuple)) or len(leaf) < 2:
+                continue
+            name = leaf[0]
+            if not isinstance(name, str):
+                # Operators ('&', '|', '!') and constant leaves such as
+                # (1, '=', 1) name no field.
+                continue
+            head = name.split('.', 1)[0]
+            if head != 'id' and head not in model_fields:
+                missing.add(head)
+        return missing
 
     def get_record(self, uid):
         """Single record by UID (or database id when no UID field is set).
