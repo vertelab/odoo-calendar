@@ -1,6 +1,12 @@
 {
     'name': 'Calendar: Product Booking Checkout',
-    'version': '1.0.0',
+    # #if VERSION == "20.0"
+    'version': '20.0.1.0.0',
+    # #elif VERSION == "19.0"
+    'version': '19.0.1.0.0',
+    # #else
+    'version': '18.0.1.0.0',
+    # #endif
     'summary': 'Product Booking Checkout.',
     'category': 'Calendar',
     'description': '''

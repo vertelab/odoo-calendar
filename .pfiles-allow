@@ -11,6 +11,7 @@ calendar_attendee_planning/models/calendar_event.py
 calendar_attendee_planning/models/hr_employee.py
 calendar_attendee_planning/models/hr_leave.py
 calendar_attendee_planning/static/description/index.html
+calendar_attendee_planning/tests/test_pfile_sync.py
 calendar_attendee_planning/views/calendar_view.xml
 calendar_caldav/hooks.py
 calendar_caldav/controllers/main.py
