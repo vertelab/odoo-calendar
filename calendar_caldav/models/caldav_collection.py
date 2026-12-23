@@ -759,7 +759,8 @@ class CaldavCollection(models.Model):
             # local zone — an event at 05:00 UTC then shows at 05:00 local.
             # Attach UTC so the serialiser writes the trailing Z.
             if event.start:
-                vevent.add('dtstart').value = event.start.replace(tzinfo=tz.UTC)
+                vevent.add('dtstart').value = event.start.replace(
+                    tzinfo=tz.UTC)
             if event.stop:
                 vevent.add('dtend').value = event.stop.replace(tzinfo=tz.UTC)
             # DTEND and DURATION are mutually exclusive in RFC 5545; vobject
