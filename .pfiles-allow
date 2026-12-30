@@ -156,3 +156,7 @@ website_sale_rental_booking/models/product_template.py
 website_sale_rental_booking/models/website.py
 website_sale_rental_booking/static/description/index.html
 website_sale_rental_booking/views/product_template_views.xml
+calendar_caldav/security/ir.access.csv
+website_booking_checkout/security/ir.access.csv
+website_calendar_ce/security/ir.access.csv
+website_calendar_waitlist/security/ir.access.csv
