@@ -1,11 +1,7 @@
 {
     "name": "Calendar CalDAV",
     "summary": "CalDAV support for Odoo Calendar",
-    # #if VERSION >= "20.0"
-    "version": "1.0.0",
-    # #else
-    "version": "18.0.1.19.0",
-    # #endif
+    "version": "1.19.0",
     "category": "Calendar",
     "author": "Vertel Sverige AB",
     "website": "https://vertel.se/apps/odoo-calendar/calendar_caldav",

@@ -21,13 +21,7 @@
 
 {
     'name': 'Calendar: Website Calendar Waitlist',
-    # #if VERSION == "20.0"
-    'version': '20.0.1.0.0',
-    # #elif VERSION == "19.0"
-    'version': '19.0.1.0.0',
-    # #else
-    'version': '18.0.1.0.0',
-    # #endif
+    'version': '1.0.0',
     # Version ledger: 14.0 = Odoo version. 1 = Major. Non regressionable code. 2 = Minor. New features that are regressionable. 3 = Bug fixes
     'summary': 'Schedule bookings with clients.',
     'category': 'Calendar',
